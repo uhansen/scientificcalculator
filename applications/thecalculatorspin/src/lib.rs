@@ -1,3 +1,5 @@
+use std::time::Instant;
+
 use anyhow::Result;
 use spin_sdk::http::{IntoResponse, Request, Response};
 use spin_sdk::http_service;
@@ -12,13 +14,16 @@ wit_bindgen::generate!({
 /// Delegates to the-calculator composed component and returns the result.
 #[http_service]
 async fn handle(req: Request) -> Result<impl IntoResponse> {
+    let start = Instant::now();
     if req.method() != "GET" {
+        log_request(start, 405, "none", "method_not_allowed");
         return Ok(text_response(405, "Only GET is supported\n"));
     }
 
     let expr = get_expr(&req);
 
     if expr.is_empty() {
+        log_request(start, 200, "none", "missing_expression");
         return Ok(text_response(
             200,
             "Missing expression.\n\
@@ -36,8 +41,92 @@ async fn handle(req: Request) -> Result<impl IntoResponse> {
         ));
     }
 
+    let function = function_label(&expr);
     let result = buildbyhansen::the_calculator::calculator::calculate(&expr);
+    let outcome = if result.starts_with("Error: ") {
+        "calculation_error"
+    } else {
+        "ok"
+    };
+    log_request(start, 200, function, outcome);
     Ok(text_response(200, result))
+}
+
+fn log_request(start: Instant, status: u16, function: &str, outcome: &str) {
+    // Spin exports each stderr write as a separate OTel log record.
+    let line = format!(
+        "calculator.request http_status={status} function={function} outcome={outcome} duration_us={}\n",
+        start.elapsed().as_micros()
+    );
+    eprint!("{line}");
+}
+
+fn function_label(expr: &str) -> &'static str {
+    let Some((name, _)) = expr.split_once('(') else {
+        return "unknown";
+    };
+
+    // Only known operations may appear in telemetry, never arbitrary query text.
+    const FUNCTIONS: &[&str] = &[
+        "add",
+        "subtract",
+        "multiply",
+        "divide",
+        "sin",
+        "cos",
+        "tan",
+        "arctan",
+        "mod",
+        "div",
+        "e",
+        "ln",
+        "sum",
+        "avg",
+        "cadd",
+        "csub",
+        "cmul",
+        "cdiv",
+        "cpow",
+        "clog",
+        "cneg",
+        "conj",
+        "crecip",
+        "cabs",
+        "carg",
+        "cre",
+        "cim",
+        "cpolar",
+        "cfrompolar",
+        "csquare",
+        "ccube",
+        "cpowreal",
+        "csqrt",
+        "cnthroot",
+        "cexp",
+        "cln",
+        "clog10",
+        "csin",
+        "ccos",
+        "ctan",
+        "casin",
+        "cacos",
+        "catan",
+        "csinh",
+        "ccosh",
+        "ctanh",
+        "casinh",
+        "cacosh",
+        "catanh",
+        "cisfinite",
+        "cisinfinite",
+        "cisnan",
+    ];
+    let name = name.trim();
+    FUNCTIONS
+        .iter()
+        .copied()
+        .find(|function| function.eq_ignore_ascii_case(name))
+        .unwrap_or("unknown")
 }
 
 fn get_expr(req: &Request) -> String {
@@ -76,4 +165,17 @@ fn text_response(status: u16, body: impl Into<String>) -> Response<String> {
         .header("content-type", "text/plain; charset=utf-8")
         .body(body.into())
         .expect("building text response")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::function_label;
+
+    #[test]
+    fn telemetry_labels_use_only_known_operations() {
+        assert_eq!(function_label("  CMul (1,2,3,4) "), "cmul");
+        assert_eq!(function_label("add(invalid,3)"), "add");
+        assert_eq!(function_label("private-input(1)"), "unknown");
+        assert_eq!(function_label("add"), "unknown");
+    }
 }

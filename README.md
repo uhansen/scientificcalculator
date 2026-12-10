@@ -454,6 +454,31 @@ cd applications/thecalculatorspin
 spin build
 ```
 
+### Observe requests with Spin Dashboard
+
+Install the experimental [Spin Dashboard](https://github.com/radu-matei/dash)
+plugin, then run this from the repository root:
+
+```sh
+spin plugins install --url https://github.com/radu-matei/dash/releases/download/canary/dashboard.json
+bash applications/thecalculatorspin/run-dashboard.sh --no-open
+```
+
+Open `http://127.0.0.1:3001` and send a request to the calculator:
+
+```sh
+curl -fsSG --data-urlencode 'calculate=cmul(1,2,3,4)' http://127.0.0.1:3002/
+```
+
+The dashboard shows Spin's HTTP traces and metrics, plus `calculator.request`
+logs with the HTTP status, normalized calculator function, outcome, and handler
+duration in microseconds. Calculation errors still return HTTP 200 and are
+identified by `outcome=calculation_error`. Use `SPIN_HTTP_PORT`, `--port`, and
+`--otel-port` to avoid conflicts. The app listens on loopback, but this plugin
+version binds its UI and OTLP receiver to all interfaces. Run it only on a
+trusted or isolated network. The calculator log does not include operands or
+raw input, but Spin's built-in HTTP traces can include the query string.
+
 ### Run and call the HTTP API
 
 ```sh
@@ -645,6 +670,38 @@ bash deploy/thecalculatordepl-kind/update-app.sh
 The update requires the component build tools listed above (`uvx` can run the pinned `componentize-py` if it is not on `PATH`), plus `spin`, `kubectl`, `curl`, and `sha256sum`. It defaults to `kind-uha-cluster`, namespace `default`, app `thecalculatorspin`, and HTTP port `3000`. Override with `CLUSTER_NAME`, `NAMESPACE`, `APP_NAME`, or `HOST_HTTP_PORT`. The registry and HTTP host are taken from the current SpinApp image and Ingress; this command requires an existing `localhost:<port>` OCI registry configured for the cluster.
 
 The script rebuilds all six components and the Spin app, pushes an artifact-derived tag, and sets only the SpinApp image to the registry manifest digest. It waits for the operator-managed Deployment and verifies complex arithmetic through ingress. It prints a rollback command before changing the image. Run that command if needed, then wait for the operator to reconcile and confirm the old image is serving again. The rollback command refuses to overwrite a subsequent image update.
+
+The deployed app records operation logs even without a collector:
+
+```sh
+kubectl --context kind-uha-cluster -n default logs deployment/thecalculatorspin --tail=50
+```
+
+To export cluster telemetry, configure a **dedicated** `SpinAppExecutor` in the
+same namespace and point only this SpinApp's `spec.executor` at it. For the
+default kind pack, use a separate executor with the following settings:
+
+```yaml
+apiVersion: core.spinkube.dev/v1alpha1
+kind: SpinAppExecutor
+metadata:
+  name: thecalculatorspin-otel
+  namespace: default
+spec:
+  createDeployment: true
+  deploymentConfig:
+    installDefaultCACerts: true
+    runtimeClassName: wasmtime-spin-v2
+    otel:
+      exporter_otlp_endpoint: http://your-collector:4318
+```
+
+Replace the endpoint with a trusted, pod-reachable OTLP/HTTP receiver, then
+apply the executor and set `spec.executor` to `thecalculatorspin-otel`. For a
+temporary Dash session, use its OTLP receiver, not its UI port or the pod's
+loopback address. To stop exporting, restore `spec.executor` to
+`containerd-shim-spin` and wait for the rollout before stopping the receiver.
+Do not modify the shared executor or the operator-managed Deployment.
 
 To rebuild the CLI separately, first run `bash components/the-calculator/build.sh`, then follow the [CLI build instructions](#run-interactively-with-thecalculatorcli).
 
