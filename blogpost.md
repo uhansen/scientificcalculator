@@ -2,28 +2,27 @@
 
 ## Background
 
-![WASM components diagram](wasm-components.drawio.svg)
+The scientific calculator takes six independently built WebAssembly components and composes them behind one `calculate` interface. The same calculation logic runs in an interactive CLI, a Spin HTTP app, and that same HTTP app deployed to Kubernetes with SpinKube.
 
 ## Tools prerequisites
 
-- [Rust toolchain](https://www.rust-lang.org/tools/install) with the `wasm32-wasip2` target
+- [Rust toolchain](https://www.rust-lang.org/tools/install) with the `wasm32-wasip2` target (CI uses Rust 1.98.1)
 - [Cargo](https://doc.rust-lang.org/cargo/getting-started/installation.html) and `cargo install` access for building and installing WASM tooling
 - [.NET SDK 10](https://dotnet.microsoft.com/download/dotnet/10.0) for the C# calculator component
 - [Node.js 22](https://nodejs.org/) and [npm](https://www.npmjs.com/get-npm) for the TypeScript component
-- [Python 3.12](https://www.python.org/downloads/) and [`componentize-py`](https://github.com/bytecodealliance/componentize-py) for the Python component
-- [`wac-cli`](https://github.com/bytecodealliance/wac) for composing the WebAssembly components
-- [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools) 1.244.0 and [Wasmtime](https://wasmtime.dev/) 41.0.3 (the CI-pinned versions) for assembling and checking the hand-written WAT component
-- [`spin`](https://developer.fermyon.com/spin/install) and the Spin registry tooling for building and publishing the app
-- [`spinkube`](https://spinkube.dev/docs/install/) for running Spin applications on Kubernetes
-- [`k3d`](https://k3d.io/stable/#installation) and [`kubectl`](https://kubernetes.io/docs/tasks/tools/) for creating a local Kubernetes cluster and deploying the application
+- [Python 3.12](https://www.python.org/downloads/) and [`componentize-py`](https://github.com/bytecodealliance/componentize-py) 0.25.0 (or `uvx` to run it) for the Python component
+- [`wac-cli`](https://github.com/bytecodealliance/wac) 0.10.1 for composing the WebAssembly components
+- [`wasm-tools`](https://github.com/bytecodealliance/wasm-tools) 1.261.0 and [Wasmtime](https://wasmtime.dev/) 41.0.3 for assembling, inspecting, and testing components
+- [Spin](https://spinframework.dev/install) 4.3.1 for building, serving, and publishing the HTTP app
+- [kind](https://kind.sigs.k8s.io/), Docker, Helm, and [`kubectl`](https://kubernetes.io/docs/tasks/tools/) for the local [SpinKube](https://www.spinkube.dev) walkthrough; [k3d](https://k3d.io) is an alternative
 
 ## What is WebAssembly?
 
 WebAssembly (WASM) started life as a compilation target for the browser. The idea was simple: take performance-critical code written in C, C++, or Rust and run it at near-native speed inside a web page, without plugins and without trusting arbitrary native binaries. The first version shipped in all major browsers in 2017.
 
-But WASM quickly outgrew the browser. The same properties that make it attractive on the client — compact binary format, deterministic execution, strong sandboxing — also make it an interesting target for server-side workloads, edge computing, plug-in systems, and portable tooling.
+But WASM quickly outgrew the browser. Its portable binary format and sandboxed execution also make it an interesting target for server-side workloads, edge computing, plug-in systems, and portable tooling.
 
-At its core, a WebAssembly module is a portable, sandboxed binary. It has no access to the file system, the network, or the operating system unless the host explicitly grants it. Memory is a flat, isolated buffer. There are no global mutable singletons that bleed across module boundaries. A module either runs correctly or it traps — it cannot corrupt the host process.
+At its core, a WebAssembly module is a portable, sandboxed binary. It has no direct access to the file system, network, or operating system. The runtime bounds-checks linear memory access and controls which imports are available to the guest.
 
 ---
 
@@ -32,7 +31,7 @@ At its core, a WebAssembly module is a portable, sandboxed binary. It has no acc
 ### Advantages
 
 **Portability**  
-A `.wasm` binary compiled once runs anywhere a WASM runtime exists — browsers, servers (via Wasmtime, WasmEdge, or WAMR), edge nodes, or embedded devices. No recompilation for each target platform.
+A `.wasm` binary can run across operating systems and CPU architectures when the runtime supports the binary's features and the host supplies its imports. A browser's support for core Wasm, for example, does not by itself make it a host for this calculator's WASI components.
 
 **Language agnosticism**  
 Rust, C, C++, Go, TypeScript, C#, Python, Swift, and many others can all compile to WASM. Teams can choose the language that fits the problem rather than the one the platform dictates.
@@ -40,14 +39,16 @@ Rust, C, C++, Go, TypeScript, C#, Python, Swift, and many others can all compile
 **Security by default**  
 The sandbox is opt-in outward, not opt-out. A module cannot read your files, open network connections, or call OS APIs unless the host explicitly provides those capabilities. This makes WASM an excellent foundation for running untrusted or third-party code safely.
 
-**Deterministic execution**  
-Given the same inputs and host-provided resources, a WASM program behaves identically across runtimes. This is valuable for reproducible builds, auditing, and testing.
+**Explicit inputs and capabilities**
 
-**Small, fast cold starts**  
-WASM binaries are compact and stream-compilable. Runtimes like Wasmtime use Cranelift to JIT-compile them to native code quickly, enabling sub-millisecond cold starts — a significant advantage over container-based serverless workloads.
+Host services such as clocks and randomness are explicit dependencies. That helps testing and auditing, but identical results across all hosts are not guaranteed.
+
+**Potentially small, fast-starting artifacts**
+
+The Rust trigonometry component is about 27 KB in the [documented build](README.md#wasm-binary-sizes), while the composed calculator is about 32 MB. Startup cost depends on what the artifact carries, the runtime, and the surrounding deployment.
 
 **Isolation without containers**  
-Multiple WASM modules can run in the same OS process, fully isolated from each other. This is far cheaper than running separate containers or VMs.
+Multiple WASM modules can run in the same OS process with separately bounded memories. The host decides what may be shared; resource use and security depend on the runtime and deployment.
 
 ### Disadvantages
 
@@ -55,7 +56,7 @@ Multiple WASM modules can run in the same OS process, fully isolated from each o
 Tooling, debugging support, observability, and language-specific libraries are still catching up. Debugging a running WASM module is harder than debugging native code, and not every language's standard library works out of the box.
 
 **Limited host access**  
-The sandbox is both a strength and a constraint. Interacting with the file system, sockets, or clocks requires explicit WASI (WebAssembly System Interface) APIs, and not all runtimes implement every WASI proposal at the same version.
+The sandbox is both a strength and a constraint. [WASI](https://wasi.dev/) (WebAssembly System Interface) defines standard host interfaces for things like files, streams, and clocks. WASI is not a runtime: Wasmtime and Spin supply the relevant interfaces, and not every host supports every interface version. The Rust guests here target `wasm32-wasip2` (WASI Preview 2); the Spin SDK provides the HTTP handler bindings separately.
 
 **Interoperability friction**  
 Passing complex data (strings, lists, structs) between the host and a module — or between two modules — used to require manual, error-prone ABI glue. Each language runtime serialised data differently.
@@ -186,11 +187,11 @@ This is a deliberately small example: two `f64.add` instructions demonstrate the
 
 If the Component Model gives components a shared language for describing interfaces, **composition** is the mechanism for wiring them together.
 
-Rather than calling an HTTP endpoint or linking shared libraries at compile time, composition connects the *export* of one component to the *import* of another at the binary level, before the combined program ever runs. The result is a single, self-contained WASM binary.
+Rather than calling an HTTP endpoint or linking shared libraries at compile time, composition connects the *export* of one component to the *import* of another at the binary level, before the combined program ever runs. The result is a single WASM binary for the application logic, with host imports still supplied at runtime.
 
 ### How it works
 
-Consider a system with six sub-components — implemented in Rust, TypeScript, C#, Python, and direct WAT — and a shell component that imports all six:
+The calculator has six providers across Rust, TypeScript, C#, and Python, with hand-written WAT inside the complex provider. A Rust shell imports all six:
 
 ```
 arithmetic-calculator (Rust)       ─┐
@@ -198,12 +199,18 @@ trigonometric-calculator (Rust)    ─┤
 euclidian-calculator (TypeScript)  ─┤
 logaritmic-calculator (C#)         ─┼──► the-calculator (Rust shell)
 statistics-calculator (Python)    ─┤
-complex-calculator (WAT)           ─┘
+complex-calculator (Rust + WAT)    ─┘
 ```
 
-The shell declares its imports in WIT:
+The shell declares its imports and public interface in [`world.wit`](components/the-calculator/wit/world.wit):
 
 ```wit
+package buildbyhansen:the-calculator@0.1.0;
+
+interface calculator {
+    calculate: func(expr: string) -> string;
+}
+
 world the-calculator {
     import buildbyhansen:arithmetic-calculator/arithmetic@0.1.0;
     import buildbyhansen:trigonometric-calculator/trigonometric@0.1.0;
@@ -212,7 +219,7 @@ world the-calculator {
     import buildbyhansen:statistics-calculator/statistics@0.1.0;
     import buildbyhansen:complex-calculator/complex@0.2.0;
 
-    export buildbyhansen:the-calculator/calculator@0.1.0;
+    export calculator;
 }
 ```
 
@@ -230,7 +237,14 @@ wac plug \
   -o the-calculator.wasm
 ```
 
-The composed output has no sub-component imports left — only WASI host APIs remain external. Six separate binaries, implemented in four guest languages plus direct WAT, become one. The shell maps `cadd(re1,im1,re2,im2)` to the record-based `complex.add` export and formats the result as `4+6i` or `4-6i`; ordinary real-number `add` is unchanged.
+From the repository root, [`build.sh`](components/the-calculator/build.sh) builds the providers, composes the shell, and runs the composed calculator checks. Install the TypeScript dependencies first:
+
+```sh
+npm ci --prefix components/euclidian-calculator
+bash components/the-calculator/build.sh
+```
+
+The composed output has no unresolved calculator-provider imports; the WASI host APIs remain external. Its public interface is `buildbyhansen:the-calculator/calculator@0.1.0`. The shell dispatches expressions through that existing string API to the scientific `complex@0.2.0` provider. The scientific provider delegates `add` to the standalone WAT `complex@0.1.0` implementation and supplies multiplication, division, polar conversion, powers, roots, logs, and transcendental functions in Rust. Complex angles are in radians; real trigonometric commands use degrees. See the [complex command table](README.md#complex-calculator-wat--rust) for arguments, error behavior, and principal branches.
 
 ### Why this matters
 
@@ -252,13 +266,15 @@ A component that implements `buildbyhansen:arithmetic-calculator/arithmetic@0.1.
 
 The Component Model is still evolving. The specification is largely stable, the major toolchains have solid support, and runtimes like Wasmtime implement it in production. But the registry ecosystem, async support (WASI 0.3), and debugger integration are still maturing.
 
-What exists today is already enough to build real, multi-language systems. The scientific calculator in this repository is a small but concrete example: six components in Rust, TypeScript, C#, Python, and hand-written WAT, each independently buildable and verifiable, composed into a single binary with a single entry point, runnable with a one-liner:
+What exists today is already enough to build real, multi-language systems. After building the six providers and composing them into a single binary, invoke the public entry point with Wasmtime:
 
 ```sh
 wasmtime run --invoke 'calculate("add(2,2)")' components/the-calculator/the-calculator.wasm
 # → "4"
 wasmtime run --invoke 'calculate("cadd(1,2,3,4)")' components/the-calculator/the-calculator.wasm
 # → "4+6i"
+wasmtime run --invoke 'calculate("cmul(1,2,3,4)")' components/the-calculator/the-calculator.wasm
+# → "-5+10i"
 ```
 
 The promise of WebAssembly was always portability. The Component Model extends that promise from *run anywhere* to *compose with anything*.
@@ -269,13 +285,13 @@ Once `the-calculator` is composed into a single WASM binary it can be used direc
 
 ### What is WASI CLI?
 
-[WASI CLI](https://github.com/WebAssembly/wasi-cli) is a WASI P2 proposal that standardises command-line program behaviour for WASM components: stdin/stdout/stderr streams, environment variables, process exit, and terminal detection. A component that exports `wasi:cli/run` is a proper WASI command — any compliant runtime (Wasmtime ≥ 18) can run it with `wasmtime run`.
+[WASI CLI](https://github.com/WebAssembly/wasi-cli) standardises command-line program behaviour for WASI Preview 2 components: stdin/stdout/stderr streams, environment variables, process exit, and terminal detection. A component that exports `wasi:cli/run` can run as a command on a runtime that supports its interface versions and provides its imports.
 
 When you target `wasm32-wasip2` in Rust and write a `main()` function, the Rust runtime automatically exports `wasi:cli/run`, so the component is a first-class WASI command with no extra boilerplate.
 
 ### The implementation
 
-`thecalculatorcli` is a small Rust binary that imports `the-calculator` via WIT and reads from stdin in a loop:
+[`thecalculatorcli`](applications/thecalculatorcli/src/main.rs) imports `the-calculator` via WIT and reads from stdin in a loop. The entry point prints the command list; the excerpt below shows the loop:
 
 ```rust
 wit_bindgen::generate!({
@@ -287,12 +303,7 @@ wit_bindgen::generate!({
 use buildbyhansen::the_calculator::calculator::calculate;
 
 fn main() {
-    println!("Scientific Calculator — type 'q' to quit");
-    println!("Supported: add  subtract  multiply  divide  sin  cos  tan  arctan");
-    println!("           mod  div  e  ln  sum  avg");
-    println!("           cadd(re1,im1,re2,im2) — complex addition");
-    println!();
-
+    // Help output omitted.
     loop {
         print!("calculate: ");
         use std::io::Write;
@@ -300,15 +311,20 @@ fn main() {
 
         let mut line = String::new();
         match std::io::stdin().read_line(&mut line) {
-            Ok(0) | Err(_) => break,
+            Ok(0) | Err(_) => break, // EOF
             Ok(_) => {}
         }
 
         let input = line.trim();
-        if input == "q" || input == "quit" { break; }
-        if input.is_empty() { continue; }
+        if input == "q" || input == "quit" {
+            break;
+        }
+        if input.is_empty() {
+            continue;
+        }
 
-        println!("{}", calculate(input));
+        let result = calculate(input);
+        println!("{}", result);
     }
 }
 ```
@@ -317,13 +333,17 @@ The WIT imports `buildbyhansen:the-calculator/calculator@0.1.0`. At composition 
 
 ### Build and run
 
+Build `the-calculator.wasm` first. From the repository root:
+
 ```sh
-cd applications/thecalculatorcli
-cargo build --target wasm32-wasip2 --release
-wac plug \
-  --plug ../../components/the-calculator/the-calculator.wasm \
-  target/wasm32-wasip2/release/thecalculatorcli.wasm \
-  -o thecalculatorcli-composed.wasm
+(
+  cd applications/thecalculatorcli
+  cargo build --target wasm32-wasip2 --release
+  wac plug \
+    --plug ../../components/the-calculator/the-calculator.wasm \
+    target/wasm32-wasip2/release/thecalculatorcli.wasm \
+    -o thecalculatorcli-composed.wasm
+)
 ```
 
 ```sh
@@ -336,7 +356,14 @@ Example session:
 Scientific Calculator — type 'q' to quit
 Supported: add  subtract  multiply  divide  sin  cos  tan  arctan
            mod  div  e  ln  sum  avg
-           cadd(re1,im1,re2,im2) — complex addition
+Complex:   cadd  csub  cmul  cdiv  cpow  clog (re1,im1,re2,im2)
+           cneg  conj  crecip  cabs  carg  cre  cim  cpolar (re,im)
+           csquare  ccube  csqrt  cexp  cln  clog10 (re,im)
+           csin  ccos  ctan  casin  cacos  catan (re,im)
+           csinh  ccosh  ctanh  casinh  cacosh  catanh (re,im)
+           cisfinite  cisinfinite  cisnan (re,im)
+           cfrompolar(radius,radians)  cpowreal(re,im,x)  cnthroot(re,im,n)
+           Complex angles are in radians.
 
 calculate: add(2,2)
 4
@@ -346,16 +373,15 @@ calculate: sin(30)
 0.49999999999999994
 calculate: sum(1,2,3,4,5)
 15
-calculate: cadd(1,2,3,4)
-4+6i
+calculate: cmul(1,2,3,4)
+-5+10i
 calculate: q
 ```
 
 You can verify what the component actually exports:
 
 ```sh
-wasm-tools component wit thecalculatorcli/thecalculatorcli-composed.wasm | grep -E "export|run"
-# → export wasi:cli/run@0.2.6
+wasm-tools component wit applications/thecalculatorcli/thecalculatorcli-composed.wasm | grep 'export wasi:cli/run'
 ```
 
 This confirms it is a proper WASI P2 command. The Rust `main()` function maps directly to `wasi:cli/run` — no extra configuration needed.
@@ -372,7 +398,7 @@ Building a composed WASM binary is satisfying, but invoking it with `wasmtime ru
 
 ### What is Spin?
 
-Spin is an open-source framework from Fermyon (now aquired by Akamai) for building serverless-style applications on top of WebAssembly. You write a handler function; Spin provides the HTTP server, the WASI host implementation, and the runtime plumbing. The key property for this project: **Spin components are WASM components**. A Spin HTTP app is just a WASM component that exports `wasi:http/handler`. That makes it a first-class participant in the Component Model.
+Spin is an open-source framework for building serverless-style applications on top of WebAssembly. You write a handler function; Spin provides the HTTP server, the WASI host implementation, and the runtime plumbing. The SDK generates the HTTP exports on the WASM component, so it can be composed with the calculator just like the CLI.
 
 ### The architecture
 
@@ -381,30 +407,29 @@ HTTP request
      │
      ▼
 ┌──────────────────────────────────────┐
-│  thecalculatorspin                   │  ← Spin 3.6+ HTTP app (Rust, wasm)
-│  exports wasi:http/handler           │
-│  imports buildbyhansen:the-calculator│
+│  thecalculatorspin                   │  ← Rust, Spin SDK 8
+│  exports the SDK's HTTP handler      │
+│  imports the-calculator              │
 └────────────┬─────────────────────────┘
              │  (composed in by wac plug)
              ▼
-┌─────────────────────────────┐
-│  the-calculator.wasm        │  ← composed component (6 sub-components)
-│  arithmetic · trig · euclidian-calculator │
-│  logarithmic · statistics   │
-│  complex (hand-written WAT) │
-└─────────────────────────────┘
+┌──────────────────────────────────────┐
+│  the-calculator.wasm                 │  ← composed component (6 providers)
+│  arithmetic · trig · euclidian       │
+│  logaritmic · statistics · complex   │
+└──────────────────────────────────────┘
 ```
 
-The Spin app imports the `calculate(string) → string` interface from `the-calculator`. At build time, `wac plug` fills that import by embedding the composed calculator binary directly into the Spin component. The resulting binary is fully self-contained: Spin only needs to provide the WASI host APIs.
+The Spin app imports the `calculate(string) → string` interface from `the-calculator`. At build time, `wac plug` fills that import by embedding the composed calculator directly into the Spin component. Spin satisfies the remaining host imports. The [manifest](applications/thecalculatorspin/spin.toml) routes `/...` to this component and grants no outbound hosts. Inspect `thecalculatorspin-composed.wasm` with `wasm-tools component wit` to see the SDK-generated `wasi:http/handler` export independently of the Rust build target.
 
 ### Implementing the handler
 
-The handler is a synchronous Rust function decorated with `#[http_component]` from `spin-sdk 5.2.0`:
+The [handler](applications/thecalculatorspin/src/lib.rs) uses `spin-sdk` 8's async `#[http_service]`. This excerpt omits logging and the missing-expression response:
 
 ```rust
 use anyhow::Result;
-use spin_sdk::http::{IntoResponse, Method, Request, Response};
-use spin_sdk::http_component;
+use spin_sdk::http::{IntoResponse, Request};
+use spin_sdk::http_service;
 
 wit_bindgen::generate!({
     path: "wit",
@@ -412,43 +437,31 @@ wit_bindgen::generate!({
     generate_all,
 });
 
-#[http_component]
-fn handle(req: Request) -> Result<impl IntoResponse> {
-    if req.method() != &Method::Get {
-        return Ok(Response::new(405, "Only GET is supported\n"));
+#[http_service]
+async fn handle(req: Request) -> Result<impl IntoResponse> {
+    if req.method() != "GET" {
+        return Ok(text_response(405, "Only GET is supported\n"));
     }
     let expr = get_expr(&req);
     let result = buildbyhansen::the_calculator::calculator::calculate(&expr);
-    Ok(Response::new(200, result))
+    Ok(text_response(200, result))
 }
 ```
 
 `wit_bindgen::generate!` reads the local WIT file that declares the import of `buildbyhansen:the-calculator/calculator@0.1.0`, and generates the Rust bindings. The `calculate()` call looks like a normal function call — the Component Model handles the rest.
 
-Expressions are passed as a `?calculate=` query parameter on GET requests:
-
-```rust
-fn get_expr(req: &Request) -> String {
-    let uri = req.uri();
-    let query = uri.split('?').nth(1).unwrap_or("");
-    for pair in query.split('&') {
-        if let Some(value) = pair.strip_prefix("calculate=") {
-            return urlencoded_decode(value);
-        }
-    }
-    String::new()
-}
-```
+The handler extracts and decodes `calculate` from `req.uri().query()`. Non-GET requests receive HTTP 405. A missing or empty expression receives usage help with HTTP 200; calculator errors also return HTTP 200, with `Error: ...` in the plain-text response.
 
 ### Building the Spin app
+
+From the repository root, build the composed calculator as above. Then:
 
 ```sh
 cd applications/thecalculatorspin
 
-# Step 1: compile the Spin handler to WASM
 cargo build --target wasm32-wasip2 --release
 
-# Step 2: compose — plug the-calculator into the Spin component
+# Plug the-calculator into the Spin component
 wac plug --plug ../../components/the-calculator/the-calculator.wasm \
   target/wasm32-wasip2/release/thecalculatorspin.wasm \
   -o thecalculatorspin-composed.wasm
@@ -473,7 +486,7 @@ curl "http://127.0.0.1:3000/?calculate=multiply(6,7)"    # → 42
 curl "http://127.0.0.1:3000/?calculate=divide(9,3)"      # → 3
 
 # Trigonometric (degrees)
-curl "http://127.0.0.1:3000/?calculate=sin(30)"          # → 0.5
+curl "http://127.0.0.1:3000/?calculate=sin(30)"          # → approximately 0.5
 curl "http://127.0.0.1:3000/?calculate=arctan(1)"        # → 45
 
 # Logarithmic
@@ -484,10 +497,30 @@ curl "http://127.0.0.1:3000/?calculate=ln(2.718281828)"  # → ~1
 curl "http://127.0.0.1:3000/?calculate=sum(1,2,3,4,5)"  # → 15
 curl "http://127.0.0.1:3000/?calculate=avg(1,2,3,4,5)"  # → 3
 
-# Complex addition: re1, im1, re2, im2
+# Complex arithmetic: re1, im1, re2, im2
 curl "http://127.0.0.1:3000/?calculate=cadd(1,2,3,4)"   # → 4+6i
-curl "http://127.0.0.1:3000/?calculate=cadd(1,-2,3,-4)" # → 4-6i
+curl "http://127.0.0.1:3000/?calculate=cmul(1,2,3,4)"   # → -5+10i
+curl "http://127.0.0.1:3000/?calculate=cdiv(1,2,0,0)"   # → Error: division by zero
 ```
+
+### Observing requests with Dash
+
+[Dash](https://github.com/radu-matei/dash) is an experimental Spin Dashboard plugin. Run these commands from the repository root after building the composed calculator:
+
+```sh
+spin plugins install --url https://github.com/radu-matei/dash/releases/download/canary/dashboard.json
+bash applications/thecalculatorspin/run-dashboard.sh --no-open
+```
+
+Open `http://127.0.0.1:3001` for the dashboard, then call the app from another terminal:
+
+```sh
+curl -fsSG --data-urlencode 'calculate=cmul(1,2,3,4)' http://127.0.0.1:3002/
+```
+
+Dash receives Spin's built-in HTTP traces and metrics, plus an application log line per handled request. The `calculator.request` line records `http_status`, an allowlisted `function`, `outcome`, and `duration_us`. A calculation error therefore shows up as `outcome=calculation_error` even though its HTTP status is 200. The app writes the whole line to stderr in one call because Spin exports each write as a separate OpenTelemetry log record.
+
+The application log excludes operands and raw expressions. Spin's HTTP traces can still include the query string. The helper binds the app to loopback, but this plugin version binds the dashboard and OTLP receiver to all interfaces. Use a trusted or isolated network.
 
 ### What this demonstrates
 
@@ -497,7 +530,7 @@ A few things stand out about this workflow:
 
 **The interface contract is the API.** The Spin handler doesn't know that `the-calculator` is made of Rust, TypeScript, C#, Python, and direct WAT. It sees one WIT interface: `calculate(string) → string`. Language implementation details are invisible at composition time.
 
-**Cold start is fast.** Because WebAssembly modules are pre-compiled and sandboxed, Spin can instantiate the component per-request with very low overhead — no JVM startup, no Python interpreter initialization on the hot path.
+**One artifact is not a performance benchmark.** The composed app still carries its guest runtimes. Measure cold starts and request latency in the target environment rather than inferring them from the packaging format.
 
 The full source for `thecalculatorspin` is in the [scientificcalculator repository](https://github.com/uhansen/scientificcalculator).
 
@@ -505,65 +538,69 @@ The full source for `thecalculatorspin` is in the [scientificcalculator reposito
 
 ## Deploying on Kubernetes with SpinKube
 
-Running the calculator locally with `spin up` is convenient for development. For production-like deployments the app runs on [k3d](https://k3d.io) (a local Kubernetes cluster) with [SpinKube](https://www.spinkube.dev) as the WASM runtime operator and [KEDA](https://keda.sh) for HTTP-triggered autoscaling.
+Running the calculator locally with `spin up` is convenient for development. The local Kubernetes walkthrough uses [kind](https://kind.sigs.k8s.io/), [SpinKube](https://www.spinkube.dev), and [KEDA](https://keda.sh) for HTTP-triggered autoscaling. The shared deploy wrapper also supports k3d.
 
 ### The stack
 
 ```
-curl localhost:3000
-  → Traefik (k3d port 3000 → 80)
+curl localhost:3000 (Host: thecalculatorspin.local)
+  → Traefik (kind host port 3000 → 80)
     → KEDA HTTP interceptor proxy  ← buffers requests, triggers scale-up
       → thecalculatorspin pod (SpinApp, containerd-shim-spin runtime)
 ```
 
-- **k3d** runs a local Kubernetes cluster with a custom node image that has the [containerd-shim-spin](https://github.com/spinframework/containerd-shim-spin) pre-installed. No KWasm node provisioning is needed.
+- **kind** uses a shim-enabled node image and installs Runtime Class Manager to configure the Spin runtime on the node.
 - **spin-operator** watches `SpinApp` custom resources and creates Deployments that use the `wasmtime-spin-v2` RuntimeClass.
-- **KEDA HTTP Add-on** adds an `HTTPScaledObject` CRD. An interceptor proxy sits in front of the app, buffers requests, and triggers scale-up on demand. After 60 s of idle, the deployment scales back to 1 replica.
-- The container image is a Spin OCI artifact pushed to `ghcr.io` — no traditional Docker container, just the `.wasm` binary packed as an OCI image.
+- **KEDA HTTP Add-on** routes requests through its interceptor and scales the Deployment based on concurrency (target 10, minimum 1 replica, maximum 5). The default scale-down period is 60 seconds; this setup does not scale to zero.
+- **OCI registry** stores the Spin application artifact. The kind pack defaults to `localhost:5001`, configures containerd to reach that registry, and supports GHCR with `REGISTRY_MODE=ghcr`.
 
 ### Image and deployment
 
-The Spin app is packaged as an OCI image and pushed to GitHub Container Registry:
+To bootstrap the stack, build the composed Spin app first, then run from the repository root:
 
 ```sh
-spin registry push ghcr.io/uhansen/thecalculatorspin:latest
+bash deploy/thecalculatordepl-kind/deploy.sh
+# Or: CLUSTER_PROVIDER=kind bash deploy/thecalculatordepl/deploy.sh
 ```
 
-The latest complex-addition build was also rolled out on the laptop's existing k3d cluster and verified at `http://localhost:3000/?calculate=cadd(1,2,3,4)`. GHCR rejected the laptop's token for missing package-write scope, so that deployment used its existing local OCI registry instead. Containerd was configured with the registry's HTTP endpoint on each node, and the SpinApp was pinned to the pushed image digest. This local update did not reinstall the Kubernetes stack; the shared k3d deployment script still uses GHCR.
-
-The deploy script (`deploy/thecalculatordepl/deploy.sh`) performs all ten steps in order — cluster creation, cert-manager, spin-operator, RuntimeClass, KEDA, KEDA HTTP Add-on, SpinApp, HTTPScaledObject, and a Traefik patch for ExternalName services — with a single command:
+Verify the deployment through ingress:
 
 ```sh
-bash deploy/thecalculatordepl/deploy.sh
+curl -fsSG -H 'Host: thecalculatorspin.local' \
+  --data-urlencode 'calculate=cmul(1,2,3,4)' http://localhost:3000/
+# → -5+10i
 ```
 
-After the cluster is up:
+For an existing kind deployment using a local registry, use the [app-only update script](deploy/thecalculatordepl-kind/update-app.sh) instead of reinstalling the stack:
 
 ```sh
-curl "http://localhost:3000/?calculate=add(2,3)"       # → 5
-curl "http://localhost:3000/?calculate=multiply(6,7)"  # → 42
-curl "http://localhost:3000/?calculate=sin(30)"        # → 0.5
+npm ci --prefix components/euclidian-calculator  # first setup or lockfile changes
+bash deploy/thecalculatordepl-kind/update-app.sh
 ```
 
-### What makes this interesting
+The update defaults to context `kind-uha-cluster`, namespace `default`, and app `thecalculatorspin`. It rebuilds the calculator and Spin app, pushes an artifact-derived tag, then pins `spec.image` to the resolved OCI digest. The patch checks the SpinApp's UID and previous image to avoid overwriting a concurrent update. The script prints a guarded rollback command, waits for the rollout, and verifies complex arithmetic through ingress.
 
-**WASM as the deployment unit.** There is no Dockerfile. The `spin registry push` command packages the `.wasm` component as an OCI artifact. SpinKube pulls that artifact and runs it directly inside containerd via the Spin shim — no Linux container filesystem, no libc, no user-space interpreter.
+### Telemetry in the cluster
 
-**Cold start is negligible.** Wasmtime JIT-compiles the WASM binary to native code at module load time. Pod startup is dominated by Kubernetes scheduling, not runtime initialisation.
+The calculator's operation logs are available without a collector:
 
-**Scale-to-one on idle.** KEDA's HTTPScaledObject keeps a minimum of 1 replica so the spin-operator and Kubernetes stay in sync. True scale-to-zero is possible but requires additional coordination with the SpinApp spec's `replicas` field — a known limitation of spin-operator v0.6.1.
+```sh
+kubectl --context kind-uha-cluster -n default logs deployment/thecalculatorspin --tail=50
+```
 
-The full deployment manifests are in `thecalculatordepl/` in the [scientificcalculator repository](https://github.com/uhansen/scientificcalculator).
+To export telemetry, use a [dedicated `SpinAppExecutor`](README.md#update-an-existing-kind-application) with `wasmtime-spin-v2`, `installDefaultCACerts: true`, and `deploymentConfig.otel.exporter_otlp_endpoint` set to a trusted, pod-reachable OTLP/HTTP receiver. Point only this SpinApp's `spec.executor` at that executor. The Dash cluster test used a temporary receiver and executor, then restored `containerd-shim-spin`; the default deployment does not install an ongoing collector.
+
+The deployment unit is still the Spin OCI artifact. SpinKube turns the `SpinApp` resource into a Kubernetes Deployment, and containerd runs the artifact via the Spin shim rather than launching a conventional Linux container image.
 
 ---
 
 ## Cloud Deployments
 
-The local k3d setup proved that the Spin app, SpinKube, and KEDA HTTP autoscaling work well together. The next step was to package that same deployment model for real cloud environments. The repository now includes multiple cloud-specific deploy folders that all follow the same pattern:
+The cloud deployment packs use the same Spin OCI artifact and Kubernetes application model as the local setup. The repository includes several provider-specific deploy folders that follow this pattern:
 
 1. Push `thecalculatorspin` to `ghcr.io`
 2. Provision a Kubernetes cluster for the target cloud
-3. Install Traefik, cert-manager, Runtime Class Manager, `containerd-shim-spin`, spin-operator, KEDA, and the KEDA HTTP Add-on
+3. Install ingress (Traefik or Envoy Gateway), SpinKube, and KEDA with the HTTP Add-on
 4. Deploy the `SpinApp`, route ingress through the KEDA interceptor, and verify the HTTP API
 
 Most of the common installation steps are shared through `deploy/lib/spinkube-common.sh`, while each provider-specific folder handles its own cluster provisioning and load balancer integration.
@@ -707,20 +744,21 @@ bash deploy/thecalculatordepl-telekom/teardown.sh
 
 The interesting part is not that Kubernetes can run an HTTP service — that is routine. The interesting part is that the deployment unit is still the exact same Spin OCI artifact containing the `.wasm` application. The cloud-specific logic is almost entirely about provisioning the cluster and integrating the load balancer; the SpinKube and KEDA layers are effectively portable across providers.
 
-That is a strong result for the WASM Component Model story. The calculator is written across multiple languages, composed into one WASM application, packaged once, and then deployed with the same runtime model on a laptop cluster, on Hetzner VMs through both `k3s` and kubeadm-based setups, on Amazon EKS, on Azure AKS, and on Telekom CCE.
+The calculator is written across multiple languages, composed into one WASM application, and packaged once. The deployment packs show how that artifact can use the same runtime model on a laptop, on Hetzner VMs with `k3s` or kubeadm, on Amazon EKS, on Azure AKS, or on Telekom CCE. These are supported deployment paths in the repository, not a claim that all the clusters are currently running.
 
 ---
 
 ## Load Testing and Scale Behaviour
 
-With the service running in k3d, the next question is: does it hold up under load? The `calculatorstresstest` tool is a .NET console application that fires concurrent HTTP requests at the service for a configurable duration and prints live throughput and latency statistics.
+The [`calculatorstresstest`](tests/calculatorstresstest/Program.cs) .NET console app sends concurrent HTTP requests for a configurable duration and prints throughput and latency. Its built-in workload covers the five non-complex providers, and it counts successful HTTP status codes, not correct calculation results. Use the composed calculator tests and ingress checks above to verify complex arithmetic.
 
 ### Running the stress test
 
+For kind, make `thecalculatorspin.local` resolve to `127.0.0.1` on the test machine so Traefik sees the expected hostname. The client has no separate Host-header option. For a direct `spin up` instance, use its loopback URL instead.
+
 ```sh
-cd tests/calculatorstresstest
-dotnet run -c Release -- \
-  --url         http://localhost:3000 \
+dotnet run --project tests/calculatorstresstest -c Release -- \
+  --url         http://thecalculatorspin.local:3000 \
   --concurrency 10 \
   --duration    60 \
   --ramp        5
@@ -732,8 +770,8 @@ The `--ramp` flag staggers worker startup over the first 5 seconds — this avoi
 ╔══════════════════════════════════════════════════════════╗
 ║          calculatorstresstest — HTTP load test           ║
 ╠══════════════════════════════════════════════════════════╣
-║  URL          : http://localhost:3000                    ║
-║  Concurrency  : 20                                       ║
+║  URL          : http://thecalculatorspin.local:3000      ║
+║  Concurrency  : 10                                       ║
 ║  Duration     : 60s (ramp 5s)                            ║
 ╚══════════════════════════════════════════════════════════╝
 
@@ -742,10 +780,10 @@ The `--ramp` flag staggers worker startup over the first 5 seconds — this avoi
 
 ### Watching Kubernetes scale in parallel
 
-While the stress test runs, the KEDA HTTP interceptor is counting in-flight requests and adjusting the SpinApp replica count. Use the monitoring script to see both outputs together:
+While the stress test runs, the KEDA HTTP interceptor counts in-flight requests and KEDA scales the operator-managed Deployment. With `kubectl` already set to the intended context, the monitor shows load-test metrics alongside Kubernetes status:
 
 ```sh
-./tests/calculatorstresstest/run-with-k8s-monitor.sh
+URL=http://thecalculatorspin.local:3000 bash tests/calculatorstresstest/run-with-k8s-monitor.sh
 ```
 
 Every 3 seconds the script prints the current Kubernetes state alongside the live stress-test metrics:
@@ -767,20 +805,16 @@ To watch pod lifecycle in a dedicated terminal:
 # Watch pods scale up during load, then back down after idle
 kubectl get pods -n default -l core.spinkube.dev/app=thecalculatorspin -w
 
-# Watch SpinApp replica count
-kubectl get spinapp thecalculatorspin -n default -w
+# Watch the Deployment's replica count
+kubectl get deployment thecalculatorspin -n default -w
 
 # Watch KEDA scaler state
 kubectl get httpscaledobject thecalculatorspin -n default -w
 ```
 
-### What the numbers show
+### Historical k3d result
 
-At 10 concurrent workers the service sustains roughly **900–1 100 req/s** on a local k3d cluster with two agent nodes. p50 latency stays under 10 ms; p99 stays under 20 ms. These numbers are dominated by the TCP round-trip through the Traefik → KEDA interceptor → SpinApp chain running entirely on localhost, not by the WASM execution time itself.
-
-After the test finishes, KEDA's idle timer fires after 60 seconds and the replica count drops back to 1. Sending the first request after scale-down causes a ~200–500 ms cold start — the time for Kubernetes to schedule a new pod and for the Spin shim to load and JIT-compile the 32 MB WASM binary. Every subsequent request on the warm pod completes in single-digit milliseconds.
-
-### The test result summary
+This earlier five-component run measured end-to-end HTTP latency through Traefik and the KEDA interceptor on local k3d with two agent nodes. It does not isolate WASM execution time or cold-start latency.
 
 ```
 ╔══════════════════════════════════════════════════════════╗
@@ -800,99 +834,72 @@ After the test finishes, KEDA's idle timer fires after 60 seconds and the replic
 ╚══════════════════════════════════════════════════════════╝
 ```
 
-Zero errors in this earlier five-component, four-language run. These historical load-test numbers are not a new benchmark of the six-component build. The WAT addition has executable checks and CLI/HTTP verification, but the load test has not been repeated for it.
+These numbers are not a benchmark of the current six-component build, the kind deployment, or the Dash-instrumented app.
 
 ---
 
 ## CI/CD Pipeline
 
-The manual build-compose-push loop works for local development, but for a shared repository it needs to be automated. The project uses a GitHub Actions workflow that builds the entire component chain, pushes the OCI image to `ghcr.io`, and opens a pull request to `master` — all triggered by a push to any `topic/**` branch.
+The [GitHub Actions workflow](.github/workflows/ci-cd.yml) builds the component chain and publishes the Spin OCI artifact to `ghcr.io` on pushes to `master`, `topic/**`, and `feature/**`. On qualifying non-master branches, a separate job attempts to open or update a pull request to `master`.
 
 ### The workflow in one diagram
 
 ```
-push to topic/my-feature
+push to master, topic/**, or feature/**
         │
         ▼
 ┌─────────────────────────────────┐
 │  Job: build-and-push            │
 │  ─────────────────────────────  │
 │  1. Install tools               │
-│     Rust 1.93  · wasm32-wasip2  │
+│     Rust 1.98.1 · wasm32-wasip2 │
 │     .NET 10    · Node 22        │
 │     Python 3.12· componentize   │
-│     wac-cli    · Spin 4.2.2     │
+│     wac-cli    · Spin 4.3.1     │
 │     wasm-tools · Wasmtime      │
 │  2. Build all sub-components    │
 │     cargo build (Rust)          │
 │     npm run build (TypeScript)  │
 │     dotnet build (C#)           │
 │     componentize-py (Python)    │
-│     build.sh (WAT + checks)     │
+│     build.sh (complex + checks) │
 │  3. Compose the-calculator.wasm │
 │     Test composed calculator   │
 │  4. spin build → composed .wasm │
 │  5. spin registry push          │
-│     :topic-myfeature-abc1234    │
+│     :topic-my-feature-abc1234   │
 │     :latest                     │
-│  6. Update spinapp.yaml         │
-│     sed → exact image tag       │
-│  7. git commit + push back      │
 └────────────────┬────────────────┘
-                 │
+                 │  non-master only
                  ▼
 ┌─────────────────────────────────┐
 │  Job: open-pr                   │
 │  ─────────────────────────────  │
-│  1. Create PR to master         │
+│  1. Create or update PR         │
 │  2. Request Copilot review      │
 │  3. Enable auto-merge           │
 └─────────────────────────────────┘
 ```
 
-### GitOps write-back
+### Publishing is separate from rollout
 
-After pushing the OCI image the workflow patches `deploy/thecalculatordepl/spinapp.yaml` with the exact immutable tag:
-
-```yaml
-# before
-image: "ghcr.io/uhansen/thecalculatorspin:latest"
-
-# after (committed back to the topic branch by github-actions[bot])
-image: "ghcr.io/uhansen/thecalculatorspin:topic-my-feature-abc1234"
-```
-
-The updated manifest is committed by `github-actions[bot]` and pushed back to the topic branch. When the PR is merged, `master` contains deployment manifests that point to the exact build that was reviewed. Deploying the reviewed build is then:
-
-```sh
-kubectl apply -f deploy/thecalculatordepl/spinapp.yaml
-```
-
-No image tag lookup, no guessing — the manifest and the image are always in sync.
+Each successful run publishes a branch-and-short-commit tag (such as `topic-my-feature-abc1234`) and also updates `latest`. Because non-master builds also move `latest`, it is not a reviewed-release pointer. The PR body records the build tag and commit; the workflow does not write back the deployment manifest or roll out to Kubernetes. The local kind update instead resolves the image to a digest and explicitly patches the live SpinApp.
 
 ### Copilot code review and auto-merge
 
-A `.github/CODEOWNERS` file assigns `@github-copilot` as the required reviewer for every file. When the pipeline opens the PR, GitHub automatically requests a Copilot code review. Once Copilot approves and the `Build & Push OCI image` status check passes, the PR auto-merges to `master`.
-
-Branch protection on `master` enforces both conditions:
-
-- At least one approving review (satisfied by Copilot)
-- The `build-and-push` job must succeed
-
-This means no human needs to be in the loop for routine changes on topic branches — the feedback cycle is: push → build → review → merge.
+The PR job attempts to request Copilot review and enable auto-merge. Whether those actions succeed depends on repository settings, permissions, and required checks. Known token permission errors when opening or updating a PR are handled as a skip, not as a failure of the preceding image build.
 
 ### Caching for fast builds
 
-The workflow caches four artifact stores to minimise per-run build time:
+The workflow caches dependencies and tools to minimise per-run build time:
 
 | Cache | Key |
 |-------|-----|
 | Cargo registry + target | Cargo.lock hash |
-| npm node_modules | package-lock.json hash |
+| npm download cache | package-lock.json hash |
 | NuGet packages | *.csproj hash |
-| pip (componentize-py) | requirements hash |
-
-On a warm cache run (no dependency changes) the full build-compose-push cycle completes in approximately 8–12 minutes — dominated by the Rust compilation of the WASM targets.
+| pip (componentize-py) | componentize-py version |
+| wac, Wasm tools, Wasmtime, Spin | tool versions |
 
 ## Using `the-calculator` as a Plugin
 
@@ -902,7 +909,7 @@ This is the classic plugin architecture — think scripting language extensions 
 
 ### The Rust host — `calculatorrustapp`
 
-`calculatorrustapp` is a native Rust binary that embeds `wasmtime` as a library. It accepts `--plugin <path>` at startup and runs a REPL identical to `thecalculatorcli`, but the component is loaded from disk at runtime rather than composed in at build time.
+`calculatorrustapp` is a native Rust binary that embeds `wasmtime` as a library. It accepts `--plugin <path>` and runs a similar REPL to `thecalculatorcli`, but loads the component from disk at runtime. Its startup banner lists only the original real-valued commands; the loaded component handles dispatch.
 
 ```rust
 wasmtime::component::bindgen!({
@@ -922,7 +929,12 @@ fn main() -> Result<()> {
     let mut linker: Linker<HostState> = Linker::new(&engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;          // full WASI P2
 
-    let mut store = Store::new(&engine, HostState { wasi, table });
+    let wasi = WasiCtxBuilder::new().inherit_stderr().build();
+    let state = HostState {
+        wasi,
+        table: wasmtime::component::ResourceTable::new(),
+    };
+    let mut store = Store::new(&engine, state);
     let calc = TheCalculator::instantiate(&mut store, &component, &linker)?;
     let calculator = calc.buildbyhansen_the_calculator_calculator();
 
@@ -1001,7 +1013,7 @@ python main.py --plugin ../../components/the-calculator/the-calculator.wasm
 
 The Python wasmtime package is a thin C-extension wrapper around the same `libwasmtime` used by the Rust host, but it does not fully implement the WASI CLI host callbacks (`wasi:cli/stdout` etc.) for background threads. The .NET logarithmic component and the componentize-py statistics component both spawn worker threads that call back into the store via those interfaces — and the C API panics because the Python-side store context is not thread-safe in the same way.
 
-The Python host isolates each calculation in a child subprocess. If the subprocess aborts (SIGABRT), the parent catches it and returns a descriptive error rather than crashing:
+The Python host isolates each calculation in a child subprocess. If the worker fails and stderr contains a recognized panic or abort message, the parent returns a descriptive error instead of crashing:
 
 ```
 calculate: ln(2.71828)
@@ -1019,7 +1031,7 @@ Functions backed by pure Rust or JavaScript components (`add`, `subtract`, `mult
 | Component loaded | Build time | Runtime — swappable |
 | Distribution | Single WASM binary | Host binary + separate `.wasm` |
 | Language of host | WASM component | Any language with wasmtime binding |
-| WASI support | Provided by outer runtime (wasmtime run, Spin) | Host must implement WasiView |
+| WASI support | Provided by outer runtime (wasmtime run, Spin) | Host must supply its plugin's WASI imports |
 | Use case | Serverless, edge, portable CLI | Desktop apps, IDEs, extensible tools |
 
 Both approaches use the same `the-calculator.wasm` and the same WIT interface. The Component Model's value is that neither the components nor their polyglot origins change — only how they are packaged and delivered.
