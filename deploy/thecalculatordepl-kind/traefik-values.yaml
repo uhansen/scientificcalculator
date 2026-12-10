@@ -2,13 +2,16 @@ additionalArguments:
   - --providers.kubernetesingress.allowExternalNameServices=true
   - --providers.kubernetescrd.allowExternalNameServices=true
   - --ping=true
+updateStrategy:
+  type: Recreate
 ports:
   web:
     hostPort: 80
   websecure:
     hostPort: 443
 service:
-  type: ClusterIP
+  spec:
+    type: ClusterIP
 nodeSelector:
   ingress-ready: "true"
 tolerations:

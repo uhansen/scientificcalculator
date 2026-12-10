@@ -15,9 +15,9 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE: ghcr.io/uhansen/thecalculatorspin
-  SPIN_VERSION: "4.2.2"
+  SPIN_VERSION: "4.3.1"
   WAC_VERSION: "0.10.1"
-  WASM_TOOLS_VERSION: "1.244.0"
+  WASM_TOOLS_VERSION: "1.261.0"
   WASMTIME_VERSION: "41.0.3"
 
 jobs:
@@ -45,7 +45,7 @@ jobs:
       - name: Install Rust (stable + wasm32-wasip2)
         uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.93"
+          toolchain: "1.98.1"
           targets: wasm32-wasip2
 
       - name: Cache Cargo registry & build

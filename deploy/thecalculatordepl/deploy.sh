@@ -8,12 +8,10 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 CLUSTER_PROVIDER="${CLUSTER_PROVIDER:-k3d}"
 CLUSTER_NAME="uha-cluster"
-GHCR_USER="uhansen"
-IMAGE="ghcr.io/${GHCR_USER}/thecalculatorspin:latest"
 
 CERT_MANAGER_VERSION="v1.21.1"
 RUNTIME_CLASS_MANAGER_VERSION="0.2.0"
-SPIN_SHIM_VERSION="v0.26.0"
+SPIN_SHIM_VERSION="v0.28.0"
 SPIN_OPERATOR_VERSION="v0.6.1"
 KEDA_VERSION="2.20.2"
 KEDA_HTTP_ADDON_VERSION="0.15.0"
@@ -34,6 +32,9 @@ if [[ "${CLUSTER_PROVIDER}" != "k3d" ]]; then
   echo "    Supported values: k3d, kind" >&2
   exit 1
 fi
+
+GHCR_USER="uhansen"
+IMAGE="ghcr.io/${GHCR_USER}/thecalculatorspin:latest"
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -106,8 +106,8 @@ wasm-tools component embed components/complex-calculator/wit/world.wit --dummy-n
 
 The dummy template includes generic allocator and cleanup stubs; this implementation does not need them. The `--dummy-names` option already implies `--dummy`; do not combine the two flags.
 
-### `thecalculatorspin` (Rust, Spin 4.2 build tooling)
-An HTTP application built with [Spin](https://spinframework.dev) that wraps `the-calculator` and exposes it over HTTP. It continues to use the async `spin-sdk` 6 `#[http_service]` model so it stays compatible with the latest released SpinKube shim runtime, while the local build tooling and CI use Spin CLI 4.2.2. Send a GET request with an `?calculate=` query parameter; the result is returned as plain text.
+### `thecalculatorspin` (Rust, Spin 4.3 build tooling)
+An HTTP application built with [Spin](https://spinframework.dev) that wraps `the-calculator` and exposes it over HTTP. It uses the async `spin-sdk` 8 `#[http_service]` API. Send a GET request with an `?calculate=` query parameter; the result is returned as plain text.
 
 ### `thecalculatorcli` (Rust, WASI CLI)
 An interactive command-line REPL that imports `the-calculator` via WIT and is composed with it using `wac`. Run with `wasmtime run` for an interactive calculator prompt, including `cadd(re1,im1,re2,im2)`.
@@ -144,13 +144,13 @@ pip install componentize-py==0.25.0
 ```
 
 ### `complex-calculator` (WAT)
-Requires `wasm-tools` and [Wasmtime](https://wasmtime.dev/) for the executable checks. CI pins wasm-tools 1.244.0 and Wasmtime 41.0.3; no guest-language compiler or WASI adapter is needed.
+Requires `wasm-tools` and [Wasmtime](https://wasmtime.dev/) for the executable checks. CI pins wasm-tools 1.261.0 and Wasmtime 41.0.3; no guest-language compiler or WASI adapter is needed.
 
 ### `thecalculatorspin` (Spin HTTP app)
-Requires [Spin 4.2+](https://spinframework.dev/install) in addition to the Rust toolchain and `wac-cli` listed above:
+Requires [Spin 4.3.1](https://spinframework.dev/install), Rust 1.94 or later, and `wac-cli`:
 ```sh
-# Install Spin 4.2.2
-curl -fsSL https://spinframework.dev/downloads/install.sh | bash -s -- -v v4.2.2
+# Install Spin 4.3.1
+curl -fsSL https://spinframework.dev/downloads/install.sh | bash -s -- -v v4.3.1
 ```
 
 ## Build
@@ -403,13 +403,13 @@ Type any expression supported by `the-calculator`. Enter `q` or `quit` to exit.
 
 ## Run with Spin (`thecalculatorspin`)
 
-`thecalculatorspin` is built with Spin CLI v4.2.2 and exposes `the-calculator` as an HTTP endpoint. It keeps the async `spin-sdk` 6 `#[http_service]` API while still targeting `wasm32-wasip2`, because the current stable Rust toolchain has no distributed `wasm32-wasip3` standard library target and the latest released SpinKube shim still embeds the Spin 4.1 runtime.
+`thecalculatorspin` is built with Spin CLI v4.3.1 and exposes `the-calculator` as an HTTP endpoint. The Rust build still targets `wasm32-wasip2`; Spin SDK 8 provides the WASI HTTP 0.3.2 handler bindings. This lets the app compose with the existing calculator components without migrating them to Preview 3.
 
 ### Prerequisites
 
 ```sh
-# Install Spin v4.2.2
-curl -fsSL https://spinframework.dev/downloads/install.sh | bash -s -- -v v4.2.2
+# Install Spin v4.3.1
+curl -fsSL https://spinframework.dev/downloads/install.sh | bash -s -- -v v4.3.1
 # or manually: https://github.com/spinframework/spin/releases
 
 # Install wac (WASM composition tool)
@@ -500,7 +500,7 @@ The complex-addition update has also been deployed to the laptop's existing k3d 
 | [k3d](https://k3d.io) or [kind](https://kind.sigs.k8s.io) | k3d ≥ 5.0 / kind ≥ 0.20 | `brew install k3d` or `brew install kind` |
 | [kubectl](https://kubernetes.io/docs/tasks/tools/) | any | `brew install kubectl` |
 | [Helm](https://helm.sh) | ≥ 3.0 | `brew install helm` |
-| [Spin CLI](https://spinframework.dev/install) | 4.2.x | `curl -fsSL https://spinframework.dev/downloads/install.sh \| bash -s -- -v v4.2.2` |
+| [Spin CLI](https://spinframework.dev/install) | 4.3.1 | `curl -fsSL https://spinframework.dev/downloads/install.sh \| bash -s -- -v v4.3.1` |
 | Docker (Docker Desktop / Rancher Desktop / OrbStack) | running | required by k3d |
 
 ### Deploy
@@ -570,9 +570,8 @@ CLUSTER_PROVIDER=kind bash deploy/thecalculatordepl/teardown.sh
 - **Re-deploying:** Re-run `deploy.sh` to push a new build and refresh the imagePullSecret, then `kubectl rollout restart deployment/thecalculatorspin`.
 - **min=1 (not 0):** The spin-operator reconciles `replicas: 1` from the SpinApp spec. Setting `min: 1` in the `HTTPScaledObject` keeps both controllers in agreement. True scale-to-zero would require removing the `replicas` field from the SpinApp and is not yet supported cleanly by spin-operator v0.6.1.
 - **Current k3d cluster version:** the existing in-place `uha-cluster` remains on K3s **v1.35.2+k3s1**. k3d's supported edit/update surface does not provide a node-image/K3s upgrade path for an existing cluster, so moving the running cluster to newer K3s releases would require a cluster replacement workflow outside this repo's no-recreate local upgrade path.
-- The upstream shim-specific k3d node image is no longer published. This repo now follows the supported SpinKube installation model: standard k3d nodes plus Runtime Class Manager installing shim **v0.26.0**. The latest released shim still embeds the Spin runtime from the `v4.1.0` line, even when the local build tooling uses Spin CLI **4.2.2**.
-- The repo now targets Spin CLI **4.2.2**, Spin shim **v0.26.0** (embedded Spin runtime **4.1.0**), `spin-sdk` **6.0.0**, `wac-cli` **0.10.1**, and `componentize-py` **0.25.0**. The calculator components still target `wasm32-wasip2`.
-- **WASI Preview 3 status:** a stable end-to-end migration is not yet possible in this repo. On the current stable Rust toolchain, `rustup target add wasm32-wasip3` fails because no prebuilt target artifacts are published, and a real `cargo build --target wasm32-wasip3` fails with `can't find crate for core` unless `-Zbuild-std` and extra target support are introduced. The generated .NET and Python components currently import `wasi:*@0.2.x`, confirming they remain Preview 2 components. A `spin-sdk` 7 / Spin CLI 4.2.2 build of `thecalculatorspin` also failed to stay healthy on the latest released shim runtime (`v0.26.0`, embedded Spin 4.1.0), so the app source remains on `spin-sdk` 6 until the released cluster runtime catches up.
+- The upstream shim-specific k3d node image is no longer published. This repo uses standard k3d nodes plus Runtime Class Manager installing shim **v0.28.0**.
+- The repo targets Spin CLI **4.3.1**, `spin-sdk` **8.0.0**, `wac-cli` **0.10.1**, and `componentize-py` **0.25.0**. Shim **v0.28.0** embeds Spin **4.3.0**; upgrading the CLI does not apply the 4.3.1 security patch to the cluster runtime. The calculator components remain on WASI Preview 2.
 
 ## Deploy on kind (local Kubernetes)
 
@@ -596,7 +595,7 @@ The kind variant still uses the official [`containerd-shim-spin/kind`](https://g
 | [kind](https://kind.sigs.k8s.io) | ≥ 0.20 | `brew install kind` / [kind.sigs.k8s.io](https://kind.sigs.k8s.io/#installation-and-usage) |
 | [kubectl](https://kubernetes.io/docs/tasks/tools/) | any | `brew install kubectl` |
 | [Helm](https://helm.sh) | ≥ 3.0 | `brew install helm` |
-| [Spin CLI](https://spinframework.dev/install) | 4.2.x | `curl -fsSL https://spinframework.dev/downloads/install.sh \| bash -s -- -v v4.2.2` |
+| [Spin CLI](https://spinframework.dev/install) | 4.3.1 | `curl -fsSL https://spinframework.dev/downloads/install.sh \| bash -s -- -v v4.3.1` |
 | Docker | running | required by kind |
 
 ### Deploy
@@ -610,7 +609,7 @@ bash deploy/thecalculatordepl-kind/deploy.sh
 The script performs these steps in order:
 
 1. **Push image** — by default, pushes the Spin app to a local OCI registry at `localhost:5001` (created automatically if needed), avoiding any GHCR token requirement on local kind setups. Set `REGISTRY_MODE=ghcr` to use the same `ghcr.io` flow as the other deploy variants.
-2. **Create cluster** — `uha-cluster` kind cluster from the shim-enabled node image (`ghcr.io/spinframework/containerd-shim-spin/kind:v0.26.0`), with `extraPortMappings` for host ports 3000→80 and 3443→443
+2. **Create or reuse cluster** — a new `uha-cluster` uses the shim-enabled node image (`ghcr.io/spinframework/containerd-shim-spin/kind:v0.28.0`), with `extraPortMappings` for host ports 3000→80 and 3443→443
 3. **Configure local registry access** — when using the default local registry mode, configures the kind node's containerd registry alias so Kubernetes can pull `localhost:5001/...` images successfully
 4. **Runtime Class Manager + shim** — labels the node, installs the shim, and ensures `wasmtime-spin-v2` is backed by a real `spin` runtime on the kind node
 5. **cert-manager**, **spin-operator**, **KEDA** + **KEDA HTTP Add-on** — same versions as the k3d script
@@ -643,7 +642,8 @@ bash deploy/thecalculatordepl-kind/teardown.sh
 
 ### Notes
 
-- Useful overrides: `REGISTRY_MODE` (`local` by default; set to `ghcr` to reuse the GitHub Container Registry flow), `LOCAL_REGISTRY_NAME` (default `kind-registry`), `LOCAL_REGISTRY_PORT` (default `5001`), `CLUSTER_NAME` (default `uha-cluster`), `KIND_NODE_IMAGE` (default `ghcr.io/spinframework/containerd-shim-spin/kind:v0.26.0`), `HOST_HTTP_PORT`/`HOST_HTTPS_PORT` (default `3000`/`3443`).
+- Useful overrides: `REGISTRY_MODE` (`local` by default; set to `ghcr` to reuse the GitHub Container Registry flow), `LOCAL_REGISTRY_NAME` (default `kind-registry`), `LOCAL_REGISTRY_PORT` (default `5001`), `CLUSTER_NAME` (default `uha-cluster`), `KIND_NODE_IMAGE` (defaults to the kind image matching `SPIN_SHIM_VERSION`), `HOST_HTTP_PORT`/`HOST_HTTPS_PORT` (default `3000`/`3443`).
+- Traefik is recreated on chart upgrades because two pods cannot bind the same host ports on the single kind node. Expect a brief ingress interruption.
 - This creates a cluster independent from any other kind clusters already running on the machine (kind context `kind-${CLUSTER_NAME}`) — it does not touch or reuse other clusters.
 - In the default local-registry mode, no image pull secret is needed; the kind node is configured to resolve `localhost:5001` to the registry container directly.
 - As with the k3d script, `min: 1` (not `0`) keeps spin-operator and the `HTTPScaledObject` in agreement — true scale-to-zero is not yet supported cleanly by spin-operator v0.6.1.

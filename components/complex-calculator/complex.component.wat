@@ -20,7 +20,7 @@
     (result $complex-number)))
   (func $add (type $add)
     (canon lift (core func $implementation "add")
-      (memory $implementation "memory")))
+      (memory (core memory $implementation "memory"))))
   (instance $complex
     (export "complex-number" (type $complex-number))
     (export "add" (func $add)))
