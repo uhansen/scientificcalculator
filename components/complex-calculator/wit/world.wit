@@ -1,4 +1,4 @@
-package buildbyhansen:complex-calculator@0.1.0;
+package buildbyhansen:complex-calculator@0.2.0;
 
 interface complex {
     record complex-number {
@@ -6,7 +6,57 @@ interface complex {
         im: f64,
     }
 
+    record polar-number {
+        radius: f64,
+        angle: f64,
+    }
+
+    enum math-error {
+        division-by-zero,
+        undefined-at-zero,
+        invalid-log-base,
+        invalid-root-degree,
+        invalid-polar-coordinates,
+    }
+
     add: func(a: complex-number, b: complex-number) -> complex-number;
+    subtract: func(a: complex-number, b: complex-number) -> complex-number;
+    multiply: func(a: complex-number, b: complex-number) -> complex-number;
+    divide: func(a: complex-number, b: complex-number) -> result<complex-number, math-error>;
+    negate: func(z: complex-number) -> complex-number;
+    conjugate: func(z: complex-number) -> complex-number;
+    reciprocal: func(z: complex-number) -> result<complex-number, math-error>;
+    modulus: func(z: complex-number) -> f64;
+    argument: func(z: complex-number) -> f64;
+    real: func(z: complex-number) -> f64;
+    imag: func(z: complex-number) -> f64;
+    to-polar: func(z: complex-number) -> polar-number;
+    from-polar: func(radius: f64, angle: f64) -> result<complex-number, math-error>;
+    square: func(z: complex-number) -> complex-number;
+    cube: func(z: complex-number) -> complex-number;
+    pow: func(z: complex-number, exponent: complex-number) -> result<complex-number, math-error>;
+    pow-real: func(z: complex-number, exponent: f64) -> result<complex-number, math-error>;
+    sqrt: func(z: complex-number) -> complex-number;
+    nth-root: func(z: complex-number, degree: u32) -> result<list<complex-number>, math-error>;
+    exp: func(z: complex-number) -> complex-number;
+    ln: func(z: complex-number) -> result<complex-number, math-error>;
+    log10: func(z: complex-number) -> result<complex-number, math-error>;
+    log: func(z: complex-number, base: complex-number) -> result<complex-number, math-error>;
+    sin: func(z: complex-number) -> complex-number;
+    cos: func(z: complex-number) -> complex-number;
+    tan: func(z: complex-number) -> complex-number;
+    asin: func(z: complex-number) -> complex-number;
+    acos: func(z: complex-number) -> complex-number;
+    atan: func(z: complex-number) -> complex-number;
+    sinh: func(z: complex-number) -> complex-number;
+    cosh: func(z: complex-number) -> complex-number;
+    tanh: func(z: complex-number) -> complex-number;
+    asinh: func(z: complex-number) -> complex-number;
+    acosh: func(z: complex-number) -> complex-number;
+    atanh: func(z: complex-number) -> complex-number;
+    is-finite: func(z: complex-number) -> bool;
+    is-infinite: func(z: complex-number) -> bool;
+    is-nan: func(z: complex-number) -> bool;
 }
 
 world complex-calculator {

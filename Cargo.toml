@@ -1,6 +1,7 @@
 [workspace]
 members = [
     "components/arithmetic-calculator",
+    "components/complex-calculator",
     "components/trigonometric-calculator",
     "components/the-calculator",
 ]

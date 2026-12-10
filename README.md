@@ -9,26 +9,26 @@ WebAssembly components built in Rust, TypeScript, C#, Python, and hand-written W
 | `euclidian-calculator` | TypeScript | `mod` `div` |
 | `logaritmic-calculator` | C# / .NET 10 | `e` `ln` |
 | `statistics-calculator` | Python | `sum` `avg` |
-| `complex-calculator` | WAT (no guest-language compiler) | `add` on complex-number records |
+| `complex-calculator` | WAT (addition) + Rust | Complex arithmetic, polar conversion, powers, roots, logs, and transcendental functions |
 | `the-calculator` | Composed (all 6) | `calculate(string) → string` |
 | `thecalculatorspin` | Rust (Spin HTTP app) | HTTP API wrapping `the-calculator` |
 
-## Latest addition: complex arithmetic without a guest-language compiler
+## Scientific complex arithmetic
 
-The sixth sub-component, [`complex-calculator`](components/complex-calculator/), implements `(a + bi) + (c + di)` directly in WAT. Compare the [core-module implementation](components/complex-calculator/complex.core.wat) with the [complete component implementation](components/complex-calculator/complex.component.wat); both export the same WIT record-based interface.
+The [`complex-calculator`](components/complex-calculator/) still adds complex numbers directly in WAT. Both the [core-module](components/complex-calculator/complex.core.wat) and [direct component](components/complex-calculator/complex.component.wat) versions can supply addition to the same Rust scientific component.
 
-The composed calculator exposes it as `cadd(re1,im1,re2,im2)`. Both the CLI and Spin app use the updated calculator through their existing `calculate(string) -> string` interface:
+The CLI and Spin app accept the [same complex commands](#complex-calculator-wat--rust) through `calculate(string) -> string`:
 
 ```sh
 # Interactive CLI: enter cadd(1,2,3,4) at the prompt to get 4+6i
 wasmtime run applications/thecalculatorcli/thecalculatorcli-composed.wasm
 
 # Spin HTTP app, either running directly or deployed on the laptop cluster
-curl 'http://localhost:3000/?calculate=cadd(1,2,3,4)'
-# → 4+6i
+curl 'http://localhost:3000/?calculate=cmul(1,2,3,4)'
+# → -5+10i
 ```
 
-See [the build instructions](#step-5--wat-complex-calculator-both-variants) for assembling both WAT variants, and the [blog walkthrough](blogpost.md#writing-a-component-directly-in-wat) for the Canonical ABI explanation. Complex arithmetic currently supports addition only; ordinary `add(2,3)` remains unchanged.
+See the [build instructions](#step-5--complex-calculator-both-variants) and the [WAT walkthrough](blogpost.md#writing-a-component-directly-in-wat). Ordinary `add(2,3)` remains unchanged.
 
 ## Components
 
@@ -80,8 +80,27 @@ Exports a `statistics` interface with:
 - `sum(numbers: list<f64>) -> f64` — sum of a list of numbers
 - `avg(numbers: list<f64>) -> f64` — arithmetic mean (returns 0.0 for empty list)
 
-### `complex-calculator` (hand-written WAT)
-Exports `buildbyhansen:complex-calculator/complex@0.1.0`:
+### `complex-calculator` (WAT + Rust)
+
+The scientific [WIT interface](components/complex-calculator/wit/world.wit) is `buildbyhansen:complex-calculator/complex@0.2.0`. The dispatcher takes real and imaginary parts as separate numeric arguments, not literals like `1+2i`.
+
+| Commands | Arguments | Output |
+|---|---|---|
+| `cadd`, `csub`, `cmul`, `cdiv`, `cpow`, `clog` | `re, im, re2, im2` (the second operand is the exponent or base for `cpow` or `clog`) | Complex number |
+| `cneg`, `conj`, `crecip`, `csquare`, `ccube`, `csqrt`, `cexp`, `cln`, `clog10` | `re, im` | Complex number |
+| `csin`, `ccos`, `ctan`, `casin`, `cacos`, `catan`, `csinh`, `ccosh`, `ctanh`, `casinh`, `cacosh`, `catanh` | `re, im` | Complex number |
+| `cabs`, `carg`, `cre`, `cim` | `re, im` | Number |
+| `cisfinite`, `cisinfinite`, `cisnan` | `re, im` | Boolean |
+| `cpolar` | `re, im` | `(radius, angle)` |
+| `cfrompolar` | `radius, angle` | Complex number |
+| `cpowreal` | `re, im, real_exponent` | Complex number |
+| `cnthroot` | `re, im, degree` | List of roots, principal root first, then in increasing angle increments |
+
+Complex angles are in **radians** (the real trig commands still use degrees). `carg` uses `atan2(im, re)`, including its signed-zero behavior. Inverse functions, logs, powers, and square roots use principal branches; for example, `csqrt(-4,0)` returns `0+2i` and `csqrt(-4,-0)` returns `0-2i`. `cnthroot` accepts integer degrees from 1 through 1024 and includes multiplicity at zero. Values are floating-point approximations. `cisfinite` requires both parts to be finite; either part being NaN makes `cisnan` true and `cisinfinite` false.
+
+Division and reciprocal reject zero divisors, logs reject zero, and `clog` also rejects bases `0`, `1`, and non-finite bases. For powers with a zero base, zero exponents give `1+0i`, positive real exponents give `0+0i`, and other exponents are rejected. `cfrompolar` requires a finite nonnegative radius and a finite angle. Errors use the usual `Error: ...` text.
+
+The standalone WAT examples both export `buildbyhansen:complex-calculator/complex@0.1.0`:
 
 ```wit
 record complex-number {
@@ -91,9 +110,9 @@ record complex-number {
 add: func(a: complex-number, b: complex-number) -> complex-number;
 ```
 
-Both implementations are written directly in WebAssembly text, without generating Rust or another guest language:
+The addition examples are written directly in WebAssembly text:
 
-- `components/complex-calculator/complex.core.wat`: a core module, wrapped with `wasm-tools component embed` and `component new`. This variant is composed into `the-calculator`.
+- `components/complex-calculator/complex.core.wat`: a core module, wrapped with `wasm-tools component embed` and `component new`. This addition variant is used by the scientific component composed into `the-calculator`.
 - `components/complex-calculator/complex.component.wat`: a complete `(component ...)` with a hand-written record type, interface instance, and `canon lift`, assembled with `wasm-tools parse`.
 
 The Canonical ABI flattens the two input records to four `f64` parameters. The result has two fields, exceeding the single flat-result limit, so the core function writes `re` and `im` at offsets 0 and 8 in a static, 8-byte-aligned, 16-byte return area and returns its `i32` pointer. The lift reads the fields from exported memory. There are no strings, lists, imports, or dynamic allocations, so no `realloc`, initialization, or post-return hook is needed. Arithmetic uses two `f64.add` instructions with normal IEEE 754 behavior (including infinities and NaNs).
@@ -101,7 +120,7 @@ The Canonical ABI flattens the two input records to four `f64` parameters. The r
 Variant A explicitly uses legacy export names (`memory` and `buildbyhansen:complex-calculator/complex@0.1.0#add`), rather than relying on the tool's default dummy-name scheme. To inspect the corresponding ABI template:
 
 ```sh
-wasm-tools component embed components/complex-calculator/wit/world.wit --dummy-names legacy -t
+wasm-tools component embed components/complex-calculator/wit/deps/legacy/world.wit --dummy-names legacy -t
 ```
 
 The dummy template includes generic allocator and cleanup stubs; this implementation does not need them. The `--dummy-names` option already implies `--dummy`; do not combine the two flags.
@@ -143,8 +162,8 @@ Requires Python 3.10+ and `componentize-py`:
 pip install componentize-py==0.25.0
 ```
 
-### `complex-calculator` (WAT)
-Requires `wasm-tools` and [Wasmtime](https://wasmtime.dev/) for the executable checks. CI pins wasm-tools 1.261.0 and Wasmtime 41.0.3; no guest-language compiler or WASI adapter is needed.
+### `complex-calculator` (WAT + Rust)
+Requires the Rust WASI target, `wasm-tools`, and `wac` described above, plus [Wasmtime](https://wasmtime.dev/) and Python 3 for the executable checks. The standalone addition examples need only `wasm-tools` to assemble.
 
 ### `thecalculatorspin` (Spin HTTP app)
 Requires [Spin 4.3.1](https://spinframework.dev/install), Rust 1.94 or later, and `wac-cli`:
@@ -211,27 +230,24 @@ cd ../..
 
 Output: `components/statistics-calculator/statistics-calculator.wasm`
 
-### Step 5 — WAT: complex-calculator (both variants)
+### Step 5 — complex-calculator (both variants)
 
 ```sh
 components/complex-calculator/build.sh
 ```
 
-The script runs these assembly commands, then validates both components and checks their WIT against a dummy component derived from `wit/world.wit`. Executable checks cover positive, negative, fractional, zero, infinite, and NaN inputs:
+The script assembles both WAT addition examples and plugs each one into the same compiled Rust component. It validates both scientific variants, checks their exported WIT, and runs numerical and error tests:
 
 ```sh
 cd components/complex-calculator
-wasm-tools component embed wit/world.wit complex.core.wat -o complex.core.wasm
-wasm-tools component new complex.core.wasm -o complex-calculator.wasm
-wasm-tools parse complex.component.wat -o complex-calculator.component.wasm
-wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-calculator.wasm
+wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-add.core-component.wasm
 # → {re: 4, im: 6}
-wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-calculator.component.wasm
-# → {re: 4, im: 6}
+wasmtime run --invoke 'sqrt({re: -4, im: 0})' complex-calculator.wasm
+# → {re: 0, im: 2}
 cd ../..
 ```
 
-Outputs: `components/complex-calculator/complex-calculator.wasm` (primary) and `complex-calculator.component.wasm` (direct component WAT). Generated binaries in this directory are ignored by Git.
+Outputs include `complex-calculator.wasm` (the primary scientific build), `complex-calculator.component.wasm` (the scientific build using the direct WAT component), and the two standalone `complex-add.*.wasm` examples. Generated binaries in this directory are ignored by Git.
 
 ### Step 6 — Verify sub-components (optional)
 
@@ -382,7 +398,8 @@ Example session:
 Scientific Calculator — type 'q' to quit
 Supported: add  subtract  multiply  divide  sin  cos  tan  arctan
            mod  div  e  ln  sum  avg
-           cadd(re1,im1,re2,im2) — complex addition
+Complex:   cadd  csub  cmul  cdiv  cpow  clog (re1,im1,re2,im2)
+           ...
 
 calculate: add(2,2)
 4
@@ -616,11 +633,26 @@ The script performs these steps in order:
 6. **Traefik** — installed via Helm with `hostPort` ingress instead of a cloud `LoadBalancer`
 7. **SpinApp + HTTPScaledObject** — deploys the app and configures autoscaling (min=1, max=5, scaledownPeriod=60s)
 
+### Update an existing kind application
+
+To rebuild and roll out only the calculator, without reinstalling the kind or SpinKube stack:
+
+```sh
+npm ci --prefix components/euclidian-calculator # First setup, or after npm lockfile changes
+bash deploy/thecalculatordepl-kind/update-app.sh
+```
+
+The update requires the component build tools listed above (`uvx` can run the pinned `componentize-py` if it is not on `PATH`), plus `spin`, `kubectl`, `curl`, and `sha256sum`. It defaults to `kind-uha-cluster`, namespace `default`, app `thecalculatorspin`, and HTTP port `3000`. Override with `CLUSTER_NAME`, `NAMESPACE`, `APP_NAME`, or `HOST_HTTP_PORT`. The registry and HTTP host are taken from the current SpinApp image and Ingress; this command requires an existing `localhost:<port>` OCI registry configured for the cluster.
+
+The script rebuilds all six components and the Spin app, pushes an artifact-derived tag, and sets only the SpinApp image to the registry manifest digest. It waits for the operator-managed Deployment and verifies complex arithmetic through ingress. It prints a rollback command before changing the image. Run that command if needed, then wait for the operator to reconcile and confirm the old image is serving again. The rollback command refuses to overwrite a subsequent image update.
+
+To rebuild the CLI separately, first run `bash components/the-calculator/build.sh`, then follow the [CLI build instructions](#run-interactively-with-thecalculatorcli).
+
 ### Test
 
 ```sh
-curl "http://localhost:3000/?calculate=add(2,3)"       # → 5
-curl "http://localhost:3000/?calculate=multiply(6,7)"  # → 42
+curl -H 'Host: thecalculatorspin.local' 'http://localhost:3000/?calculate=add(2,3)'     # → 5
+curl -H 'Host: thecalculatorspin.local' 'http://localhost:3000/?calculate=cmul(1,2,3,4)' # → -5+10i
 ```
 
 ### Tear down
@@ -634,6 +666,7 @@ bash deploy/thecalculatordepl-kind/teardown.sh
 | File | Purpose |
 |---|---|
 | `deploy/thecalculatordepl-kind/deploy.sh` | Full end-to-end deploy script |
+| `deploy/thecalculatordepl-kind/update-app.sh` | Rebuild and update only an existing SpinApp |
 | `deploy/thecalculatordepl-kind/teardown.sh` | Delete the `uha-cluster` kind cluster |
 | `deploy/thecalculatordepl-kind/kind-config.yaml` | kind cluster spec (shim-enabled node image, `ingress-ready` label, hostPort mappings) |
 | `deploy/thecalculatordepl-kind/traefik-values.yaml` | Traefik Helm values (hostPort ingress, no cloud LB) |

@@ -101,9 +101,9 @@ The result is a component that is self-describing: its binary carries the full W
 
 ## Writing a Component Directly in WAT
 
-A guest-language compiler is not a requirement. The newest calculator component adds two complex numbers using hand-written WebAssembly text (WAT), with no Rust, C#, JavaScript, or Python implementation behind it.
+A guest-language compiler is not a requirement for the standalone addition example. The full scientific complex calculator builds on this example and uses Rust for the additional math.
 
-Its contract lives in `components/complex-calculator/wit/world.wit`:
+The standalone addition contract lives in `components/complex-calculator/wit/deps/legacy/world.wit`:
 
 ```wit
 package buildbyhansen:complex-calculator@0.1.0;
@@ -124,7 +124,7 @@ world complex-calculator {
 WIT specifies the types, not the implementation. To discover the core signatures and legacy export names expected by the Canonical ABI, inspect a dummy module:
 
 ```sh
-wasm-tools component embed components/complex-calculator/wit/world.wit \
+wasm-tools component embed components/complex-calculator/wit/deps/legacy/world.wit \
   --dummy-names legacy -t
 ```
 
@@ -154,11 +154,11 @@ Starting at the repository root:
 
 ```sh
 cd components/complex-calculator
-wasm-tools component embed wit/world.wit complex.core.wat -o complex.core.wasm
-wasm-tools component new complex.core.wasm -o complex-calculator.wasm
-wasm-tools validate complex-calculator.wasm
-wasm-tools component wit complex-calculator.wasm
-wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-calculator.wasm
+wasm-tools component embed wit/deps/legacy/world.wit complex.core.wat -o complex.core.wasm
+wasm-tools component new complex.core.wasm -o complex-add.core-component.wasm
+wasm-tools validate complex-add.core-component.wasm
+wasm-tools component wit complex-add.core-component.wasm
+wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-add.core-component.wasm
 # → {re: 4, im: 6}
 cd ../..
 ```
@@ -169,14 +169,14 @@ The alternative [`complex.component.wat`](components/complex-calculator/complex.
 
 ```sh
 cd components/complex-calculator
-wasm-tools parse complex.component.wat -o complex-calculator.component.wasm
-wasm-tools validate complex-calculator.component.wasm
-wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-calculator.component.wasm
+wasm-tools parse complex.component.wat -o complex-add.direct-component.wasm
+wasm-tools validate complex-add.direct-component.wasm
+wasmtime run --invoke 'add({re: 1, im: 2}, {re: 3, im: 4})' complex-add.direct-component.wasm
 # → {re: 4, im: 6}
 cd ../..
 ```
 
-Run `components/complex-calculator/build.sh` to build both variants, compare their extracted interfaces against a WIT-derived dummy component, and exercise positive, negative, fractional, zero, infinite, and NaN inputs. The core-module variant is the one composed into `the-calculator`.
+Run `components/complex-calculator/build.sh` to test both variants and plug each into the scientific component. The scientific build with core-module addition (`complex-calculator.wasm`) is the one composed into `the-calculator`.
 
 This is a deliberately small example: two `f64.add` instructions demonstrate the arithmetic, while the record result demonstrates the Canonical ABI's indirect return convention. Strings, lists, and resources would require more ABI machinery.
 
@@ -210,7 +210,7 @@ world the-calculator {
     import buildbyhansen:euclidian-calculator/moddiv@0.1.0;
     import buildbyhansen:logaritmic-calculator/logaritmic@0.1.0;
     import buildbyhansen:statistics-calculator/statistics@0.1.0;
-    import buildbyhansen:complex-calculator/complex@0.1.0;
+    import buildbyhansen:complex-calculator/complex@0.2.0;
 
     export buildbyhansen:the-calculator/calculator@0.1.0;
 }

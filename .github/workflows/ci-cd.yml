@@ -189,7 +189,7 @@ jobs:
             componentize app \
             -o statistics-calculator.wasm
 
-      - name: Build and test WAT complex-calculator
+      - name: Build and test both complex-calculator variants
         run: components/complex-calculator/build.sh
 
       # ── Compose the-calculator ─────────────────────────────────────────────

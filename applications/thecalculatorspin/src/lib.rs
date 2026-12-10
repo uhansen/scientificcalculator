@@ -29,7 +29,10 @@ async fn handle(req: Request) -> Result<impl IntoResponse> {
              - mod(10,3)   div(10,3)\n\
              - e()         ln(2.718)\n\
              - sum(1,2,3)  avg(4,5,6)\n\
-             - cadd(1,2,3,4)  -> 4+6i (complex addition)\n",
+             - cadd(1,2,3,4)  -> 4+6i    cmul(1,2,3,4)  -> -5+10i\n\
+             - csqrt(-4,0)    -> 0+2i    cnthroot(4,0,2) -> [2+0i, -2-0i]\n\
+             - cabs(3,4)     -> 5       cpolar(5,0)     -> (5, 0)\n\
+             - cln(1,0)      cexp(0,1)   csin(1,2) (complex angles in radians)\n",
         ));
     }
 

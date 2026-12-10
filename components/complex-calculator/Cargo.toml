@@ -1,0 +1,11 @@
+[package]
+name = "complex-calculator"
+version = "0.2.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+num-complex = "0.4.6"
+wit-bindgen = "0.61.1"

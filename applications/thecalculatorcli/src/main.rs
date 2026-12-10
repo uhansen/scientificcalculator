@@ -10,7 +10,14 @@ fn main() {
     println!("Scientific Calculator — type 'q' to quit");
     println!("Supported: add  subtract  multiply  divide  sin  cos  tan  arctan");
     println!("           mod  div  e  ln  sum  avg");
-    println!("           cadd(re1,im1,re2,im2) — complex addition");
+    println!("Complex:   cadd  csub  cmul  cdiv  cpow  clog (re1,im1,re2,im2)");
+    println!("           cneg  conj  crecip  cabs  carg  cre  cim  cpolar (re,im)");
+    println!("           csquare  ccube  csqrt  cexp  cln  clog10 (re,im)");
+    println!("           csin  ccos  ctan  casin  cacos  catan (re,im)");
+    println!("           csinh  ccosh  ctanh  casinh  cacosh  catanh (re,im)");
+    println!("           cisfinite  cisinfinite  cisnan (re,im)");
+    println!("           cfrompolar(radius,radians)  cpowreal(re,im,x)  cnthroot(re,im,n)");
+    println!("           Complex angles are in radians.");
     println!();
 
     loop {
